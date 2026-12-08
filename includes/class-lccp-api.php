@@ -127,10 +127,9 @@ class LCCP_API {
     public function get_eth_price($request) {
         $currency = strtolower($request->get_param('currency'));
 
-        // Supported currencies
-        $supported = array('eur', 'usd', 'gbp', 'chf', 'cad', 'aud', 'jpy');
-
-        if (!in_array($currency, $supported)) {
+        // 1.5.3: any ISO currency. Before, outside 7 currencies the EUR price was used silently
+        // (an order in SEK was quoted about 11 times too much ETH).
+        if (!preg_match('/^[a-z]{3}$/', (string) $currency)) {
             $currency = 'eur';
         }
 
@@ -301,156 +300,94 @@ class LCCP_API {
     }
 
     /**
-     * Get exchange rate from any fiat currency to USD
+     * How many USD one unit of a fiat currency is worth (1.5.3).
+     * Sources: Coinbase, exchangerate-api, open.er-api. No invented values: before 1.5.3 a fixed
+     * 1.08 EUR/USD was used when the sources failed. The last good rate stays usable for 15 minutes.
      */
     private function get_fiat_to_usd_rate($currency = 'eur') {
-        $currency = strtolower($currency);
-        $cache_key = self::EUR_USD_CACHE_KEY . '_' . $currency;
-
-        // Check cache
-        $cached_rate = get_transient($cache_key);
-        if ($cached_rate !== false) {
-            return array(
-                'rate' => floatval($cached_rate),
-                'source' => 'cache',
-            );
+        $currency = strtoupper($currency);
+        if ($currency === 'USD') {
+            return array('rate' => 1.0, 'source' => 'identity');
         }
-
-        // Fetch from exchange rate API
-        $url = 'https://api.exchangerate-api.com/v4/latest/' . strtoupper($currency);
-
-        $response = wp_remote_get($url, array(
-            'timeout' => 10,
-            'headers' => array(
-                'Accept' => 'application/json',
-            ),
-        ));
-
-        if (is_wp_error($response)) {
-            // Try fallback
-            return $this->get_fiat_to_usd_rate_fallback($currency);
+        $cache_key = self::EUR_USD_CACHE_KEY . '_' . strtolower($currency);
+        $cached = get_transient($cache_key);
+        if ($cached !== false) {
+            return array('rate' => floatval($cached), 'source' => 'cache');
         }
-
-        $body = wp_remote_retrieve_body($response);
-        $data = json_decode($body, true);
-
-        if (!isset($data['rates']['USD'])) {
-            return $this->get_fiat_to_usd_rate_fallback($currency);
-        }
-
-        $rate = floatval($data['rates']['USD']);
-
-        // Cache for 30 minutes (exchange rates don't change as fast as crypto)
-        set_transient($cache_key, $rate, 1800);
-
-        return array(
-            'rate' => $rate,
-            'source' => 'exchangerate-api',
+        $sources = array(
+            'coinbase' => array('https://api.coinbase.com/v2/exchange-rates?currency=' . $currency, array('data', 'rates', 'USD')),
+            'exchangerate-api' => array('https://api.exchangerate-api.com/v4/latest/' . $currency, array('rates', 'USD')),
+            'open-er-api' => array('https://open.er-api.com/v6/latest/' . $currency, array('rates', 'USD')),
         );
+        foreach ($sources as $name => $src) {
+            $rate = $this->lccp_fetch_number($src[0], $src[1]);
+            if ($rate) {
+                set_transient($cache_key, $rate, 1800);
+                update_option('lccp_last_rate_' . strtolower($currency), array('v' => $rate, 't' => time()), false);
+                return array('rate' => $rate, 'source' => $name);
+            }
+        }
+        $last = get_option('lccp_last_rate_' . strtolower($currency));
+        if (is_array($last) && time() - (int) $last['t'] <= 900) {
+            return array('rate' => floatval($last['v']), 'source' => 'last-known');
+        }
+        return new WP_Error('api_error', 'Failed to get exchange rate');
     }
 
     /**
-     * Fallback for exchange rate using CoinGecko
-     */
-    private function get_fiat_to_usd_rate_fallback($currency = 'eur') {
-        // Use CoinGecko's exchange rate data
-        $url = 'https://api.coingecko.com/api/v3/simple/price?ids=tether&vs_currencies=' . $currency . ',usd';
-
-        $response = wp_remote_get($url, array(
-            'timeout' => 10,
-        ));
-
-        if (is_wp_error($response)) {
-            // Last resort: use approximate EUR/USD rate
-            if ($currency === 'eur') {
-                return array(
-                    'rate' => 1.08, // Approximate EUR/USD
-                    'source' => 'fallback',
-                );
-            }
-            return new WP_Error('api_error', 'Failed to get exchange rate');
-        }
-
-        $body = wp_remote_retrieve_body($response);
-        $data = json_decode($body, true);
-
-        if (!isset($data['tether'][$currency]) || !isset($data['tether']['usd'])) {
-            if ($currency === 'eur') {
-                return array(
-                    'rate' => 1.08,
-                    'source' => 'fallback',
-                );
-            }
-            return new WP_Error('api_error', 'Invalid exchange rate response');
-        }
-
-        // Calculate rate: if 1 USDT = X EUR and 1 USDT = Y USD, then 1 EUR = Y/X USD
-        $rate = $data['tether']['usd'] / $data['tether'][$currency];
-
-        return array(
-            'rate' => $rate,
-            'source' => 'coingecko',
-        );
-    }
-
-    /**
-     * Fetch ETH price from CoinGecko API
+     * ETH price in a fiat currency (1.5.3). Sources: Coinbase (no key, every currency), Kraken,
+     * CoinGecko. Before 1.5.3: CoinGecko (often rate limited, HTTP 429) and CryptoCompare (now
+     * requires an API key, HTTP 401): customers saw no price. The last good price stays usable
+     * for 15 minutes if every source fails.
      */
     private function fetch_eth_price($currency = 'eur') {
-        $url = 'https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=' . $currency;
-
-        $response = wp_remote_get($url, array(
-            'timeout' => 10,
-            'headers' => array(
-                'Accept' => 'application/json',
-            ),
-        ));
-
-        if (is_wp_error($response)) {
-            // Try fallback API (CryptoCompare)
-            return $this->fetch_eth_price_fallback($currency);
+        $cur = strtoupper($currency);
+        $kraken = array('EUR' => 'XETHZEUR', 'USD' => 'XETHZUSD', 'GBP' => 'XETHZGBP', 'CAD' => 'XETHZCAD',
+            'JPY' => 'XETHZJPY', 'CHF' => 'ETHCHF', 'AUD' => 'ETHAUD');
+        $price = $this->lccp_fetch_number('https://api.coinbase.com/v2/prices/ETH-' . $cur . '/spot', array('data', 'amount'));
+        $source = 'coinbase';
+        if (!$price && isset($kraken[$cur])) {
+            $data = $this->lccp_fetch_json('https://api.kraken.com/0/public/Ticker?pair=' . $kraken[$cur]);
+            $ticker = is_array($data) && !empty($data['result']) ? reset($data['result']) : null;
+            $price = isset($ticker['c'][0]) ? floatval($ticker['c'][0]) : null;
+            $source = 'kraken';
         }
-
-        $body = wp_remote_retrieve_body($response);
-        $data = json_decode($body, true);
-
-        if (!isset($data['ethereum'][$currency])) {
-            return $this->fetch_eth_price_fallback($currency);
+        if (!$price) {
+            $price = $this->lccp_fetch_number('https://api.coingecko.com/api/v3/simple/price?ids=ethereum&vs_currencies=' . strtolower($cur), array('ethereum', strtolower($cur)));
+            $source = 'coingecko';
         }
-
-        return array(
-            'price' => floatval($data['ethereum'][$currency]),
-            'source' => 'coingecko',
-        );
+        if ($price) {
+            update_option('lccp_last_price_' . strtolower($cur), array('v' => $price, 't' => time()), false);
+            return array('price' => $price, 'source' => $source);
+        }
+        $last = get_option('lccp_last_price_' . strtolower($cur));
+        if (is_array($last) && time() - (int) $last['t'] <= 900) {
+            return array('price' => floatval($last['v']), 'source' => 'last-known');
+        }
+        return new WP_Error('api_error', 'Failed to fetch ETH price from all sources');
     }
 
-    /**
-     * Fallback price fetch from CryptoCompare
-     */
-    private function fetch_eth_price_fallback($currency = 'eur') {
-        $url = 'https://min-api.cryptocompare.com/data/price?fsym=ETH&tsyms=' . strtoupper($currency);
-
+    private function lccp_fetch_json($url) {
         $response = wp_remote_get($url, array(
-            'timeout' => 10,
+            'timeout' => 8,
+            'headers' => array('Accept' => 'application/json'),
         ));
-
-        if (is_wp_error($response)) {
-            return new WP_Error('api_error', 'Failed to fetch ETH price from all sources');
+        if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) {
+            return null;
         }
+        return json_decode(wp_remote_retrieve_body($response), true);
+    }
 
-        $body = wp_remote_retrieve_body($response);
-        $data = json_decode($body, true);
-
-        $currency_upper = strtoupper($currency);
-
-        if (!isset($data[$currency_upper])) {
-            return new WP_Error('api_error', 'Invalid response from price API');
+    private function lccp_fetch_number($url, $path) {
+        $data = $this->lccp_fetch_json($url);
+        foreach ($path as $key) {
+            if (!is_array($data) || !isset($data[$key])) {
+                return null;
+            }
+            $data = $data[$key];
         }
-
-        return array(
-            'price' => floatval($data[$currency_upper]),
-            'source' => 'cryptocompare',
-        );
+        $value = floatval($data);
+        return $value > 0 ? $value : null;
     }
 
     /**

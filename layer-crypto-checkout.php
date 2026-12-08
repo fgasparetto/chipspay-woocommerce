@@ -3,7 +3,7 @@
  * Plugin Name: Layer Crypto Checkout - Crypto Payments for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/layer-crypto-checkout
  * Description: Accept ETH and USDC payments via MetaMask or WalletConnect on Ethereum, Base, Optimism, and Arbitrum. Non-custodial, low fees (1%), instant settlements.
- * Version: 1.5.2
+ * Version: 1.5.3
  * Author: Layer Crypto Checkout
  * Author URI: https://layercryptocheckout.com
  * License: GPL v2 or later
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Plugin constants
-define('LCCP_VERSION', '1.5.2');
+define('LCCP_VERSION', '1.5.3');
 define('LCCP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('LCCP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('LCCP_PLUGIN_BASENAME', plugin_basename(__FILE__));

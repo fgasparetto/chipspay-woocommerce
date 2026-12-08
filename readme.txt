@@ -5,7 +5,7 @@ Tags: woocommerce, cryptocurrency, ethereum, payments, web3
 Requires at least: 5.8
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.5.2
+Stable tag: 1.5.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -67,29 +67,37 @@ Every payment is a public blockchain transaction. Since version 1.5.1 the order 
 
 This plugin connects to the following external services:
 
-= CoinGecko API =
-Used to fetch real-time cryptocurrency prices for ETH and USDC conversion.
+= Coinbase API =
+Primary source of ETH prices and fiat exchange rates (public endpoints, no account).
 - Data sent: Currency code (EUR, USD, GBP, etc.)
-- When: During checkout to calculate crypto amount
+- When: During checkout to calculate the crypto amount, and when the payment is verified
+- Service: https://www.coinbase.com
+- Terms: https://www.coinbase.com/legal/user_agreement
+- Privacy: https://www.coinbase.com/legal/privacy
+
+= Kraken API =
+Fallback source of ETH prices for EUR, USD, GBP, CAD, JPY, CHF and AUD.
+- Data sent: Currency pair (e.g. ETH/EUR)
+- When: Only if Coinbase is unavailable
+- Service: https://www.kraken.com
+- Terms: https://www.kraken.com/legal
+- Privacy: https://www.kraken.com/legal/privacy
+
+= CoinGecko API =
+Last fallback source of ETH prices.
+- Data sent: Currency code
+- When: Only if Coinbase and Kraken are unavailable
 - Service: https://www.coingecko.com
 - Terms: https://www.coingecko.com/en/terms
 - Privacy: https://www.coingecko.com/en/privacy
 
-= ExchangeRate-API =
-Used to fetch fiat currency exchange rates for USDC payments.
+= ExchangeRate-API and Open Exchange Rates (open.er-api.com) =
+Fallback sources of fiat exchange rates for USDC payments.
 - Data sent: Base currency code
-- When: During checkout for non-USD currencies
+- When: Only if Coinbase is unavailable, for non-USD currencies
 - Service: https://www.exchangerate-api.com
 - Terms: https://www.exchangerate-api.com/terms
 - Privacy: https://www.exchangerate-api.com/terms
-
-= CryptoCompare API (Fallback) =
-Used as fallback when CoinGecko is unavailable.
-- Data sent: Currency code
-- When: Only if primary price API fails
-- Service: https://www.cryptocompare.com
-- Terms: https://www.cryptocompare.com/terms-conditions
-- Privacy: https://www.cryptocompare.com/privacy-policy
 
 = Blockchain RPC Endpoints =
 Used to verify on-chain transactions and read smart contract data.
@@ -177,7 +185,7 @@ There's no minimum from the plugin side, but very small orders may not be practi
 
 = How is the exchange rate determined? =
 
-Exchange rates are fetched from CoinGecko API with a configurable price margin (default 2%) to account for volatility during transaction confirmation.
+Exchange rates are fetched from Coinbase (with Kraken and CoinGecko as fallbacks) with a configurable price margin (default 2%) to account for volatility during transaction confirmation.
 
 = What happens if the transaction fails? =
 
@@ -195,6 +203,11 @@ For technical support, feature requests, or bug reports, please email us at supp
 4. Order details with transaction hash
 
 == Changelog ==
+
+= 1.5.3 =
+* Fixed: prices could not be shown when CoinGecko rate limited the store (HTTP 429) because the CryptoCompare fallback now requires an API key. New price sources: Coinbase, then Kraken, then CoinGecko; the last good price stays usable for 15 minutes
+* Fixed: stores in currencies other than EUR, USD, GBP, CHF, CAD, AUD and JPY were quoted with the EUR price (wrong amount)
+* Fixed: no more fixed 1.08 EUR/USD rate when exchange rate services are unavailable
 
 = 1.5.2 =
 * Security: the expected payment amount is now computed on the server from the order total (it was taken from the browser, and the check was skipped when missing)
@@ -247,6 +260,9 @@ For technical support, feature requests, or bug reports, please email us at supp
 * Test mode with testnet support
 
 == Upgrade Notice ==
+
+= 1.5.3 =
+Fixes missing or wrong crypto prices at checkout. Update recommended.
 
 = 1.5.2 =
 Important security update for payment verification, and fix for Ethereum Mainnet payments. Update as soon as possible.
