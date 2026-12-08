@@ -133,6 +133,10 @@
     }
 
     /* --- On-chain order ID (since 1.5.1): "L2" marker + store domain + order number --- */
+    // 1.5.4: called as soon as a payment transaction is SENT (before its confirmation), so that a
+    // reload while waiting for the confirmation does not lose it
+    var onTxSent = null;
+
     function encodeOrderId(orderId) {
         var tag = data.siteTag ? String(data.siteTag).toLowerCase() : '';
         var hex = BigInt(orderId).toString(16);
@@ -165,6 +169,7 @@
             txParams.gas = '0x30000';
         }
         var txHash = await provider.request({ method: 'eth_sendTransaction', params: [txParams] });
+        if (onTxSent) onTxSent(txHash);
         await waitForTransaction(provider, txHash);
         return txHash;
     }
@@ -189,11 +194,22 @@
         } catch (e) {
             txParams.gas = '0x50000';
         }
-        return await provider.request({ method: 'eth_sendTransaction', params: [txParams] });
+        var tokenTxHash = await provider.request({ method: 'eth_sendTransaction', params: [txParams] });
+        if (onTxSent) onTxSent(tokenTxHash);
+        return tokenTxHash;
     }
 
     /* --- Validate checkout fields before sending tx --- */
     function validateCheckoutFields() {
+        // 1.5.4: WooCommerce's own validation first. It knows every required field (e.g. the
+        // province): before, the customer could pay and then be stopped by a missing field,
+        // with the money sent and no order.
+        var validation = select('wc/store/validation');
+        if (validation && typeof validation.hasValidationErrors === 'function' && validation.hasValidationErrors()) {
+            try { wp.data.dispatch('wc/store/validation').showAllValidationErrors(); } catch (e) { /* older WC */ }
+            return 'Please complete the highlighted checkout fields before paying.';
+        }
+
         var store = select('wc/store/cart');
         if (!store) return true; // can't validate, proceed
 
@@ -239,6 +255,9 @@
 
         // State
         var stateRef = useRef({});
+        var quoteSeqRef = useRef(0);
+        var quoteReadyRef = useRef(false);
+        var orderPlacedRef = useRef(false);
         var _connected = useState(false);
         var isConnected = _connected[0]; var setIsConnected = _connected[1];
         var _account = useState(null);
@@ -334,6 +353,7 @@
             wcProviderRef.current = null;
             providerRef.current = null;
             listenersSetupRef.current = false;
+            try { localStorage.removeItem('lccp_wallet'); } catch (e) { /* private mode */ }
         }, []);
 
         /* --- Fetch conversion --- */
@@ -352,6 +372,10 @@
 
             setCryptoDisplay('Loading...');
             setRateDisplay('Loading...');
+            // 1.5.4: only the answer to the LAST choice counts (switching ETH/USDC quickly showed
+            // the amount of the previous token when answers arrived out of order)
+            var seq = (quoteSeqRef.current = quoteSeqRef.current + 1);
+            quoteReadyRef.current = false;
 
             var pType = paymentTypeRef.current;
             var endpoint = pType === 'usdc' ? 'convert-usdc' : 'convert';
@@ -361,6 +385,7 @@
                 var resp = await fetch(data.restUrl + endpoint + '?amount=' + total + '&currency=' + (cartTotalCurrency || data.currency));
                 var result = await resp.json();
 
+                if (seq !== quoteSeqRef.current || pType !== paymentTypeRef.current) return; // newer choice meanwhile
                 if (!result.success) throw new Error(result.error || i18n.conversionError);
 
                 if (pType === 'usdc') {
@@ -383,7 +408,9 @@
 
                 setShowPrice(true);
                 setError('');
+                quoteReadyRef.current = true;
             } catch (err) {
+                if (seq !== quoteSeqRef.current) return;
                 console.error('LCCP Blocks: Conversion error:', err);
                 setError(i18n.conversionError);
             }
@@ -418,6 +445,7 @@
                 accountRef.current = accounts[0];
                 setIsConnected(true);
                 connectionTypeRef.current = 'metamask';
+                try { localStorage.setItem('lccp_wallet', 'injected'); } catch (e) { /* private mode */ }
 
                 await ensureCorrectNetwork(provider, getNetwork());
                 await fetchConversion();
@@ -507,6 +535,10 @@
 
             try {
                 // Validate checkout fields before sending irreversible tx
+                if (!quoteReadyRef.current) {
+                    setError('Price is still loading, please wait a moment.');
+                    return;
+                }
                 var fieldsCheck = validateCheckoutFields();
                 if (fieldsCheck !== true) {
                     setError(fieldsCheck);
@@ -594,20 +626,92 @@
 
                 txHashRef.current = txHash;
                 setStatus('complete');
+                rememberPayment(txHash);
 
-                // Auto-submit the order after a short delay for UI update
-                setTimeout(function () {
-                    var placeOrderBtn = document.querySelector('.wc-block-components-checkout-place-order-button');
-                    if (placeOrderBtn) {
-                        placeOrderBtn.click();
-                    }
-                }, 500);
+                // Auto-submit the order. 1.5.4: retried (a single click at 500 ms was lost when the
+                // Place order button was still busy: money sent, order never created)
+                autoPlaceOrder(0);
             } catch (err) {
                 console.error('LCCP Blocks: Payment error:', err);
                 setError(err.message || i18n.transactionFailed);
                 setStatus('ready');
             }
         }, [getNetwork, fetchConversion]);
+
+        /* --- 1.5.4: place the order automatically after the payment, with retries --- */
+        function autoPlaceOrder(attempt) {
+            setTimeout(function () {
+                if (orderPlacedRef.current) return;
+                var btn = document.querySelector('.wc-block-components-checkout-place-order-button');
+                if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                    btn.click();
+                }
+                if (attempt < 3) {
+                    autoPlaceOrder(attempt + 1);
+                } else if (!orderPlacedRef.current) {
+                    setError('Payment received. Click "Place order" to complete your order.');
+                }
+            }, attempt === 0 ? 500 : 3000);
+        }
+
+        /* --- 1.5.4: a payment sent but whose order is not placed yet survives a reload --- */
+        // one key per browser tab: the cart total is not known yet on the first render after a reload;
+        // the server verifies the amount anyway when the order is placed
+        var paidKey = 'lccp_paid';
+        onTxSent = function (txHash) { rememberPayment(txHash); };
+        function rememberPayment(txHash) {
+            try {
+                sessionStorage.setItem(paidKey, JSON.stringify({
+                    tx: txHash, network: networkKeyRef.current, type: paymentTypeRef.current,
+                    amount: paymentTypeRef.current === 'usdc' ? String(usdcAmountRef.current || '') : String(ethAmountRef.current || ''),
+                    expected: paymentTypeRef.current === 'usdc' ? String(usdcSmallestUnitRef.current || '') : String(weiAmountRef.current || ''),
+                    at: Date.now()
+                }));
+            } catch (e) { /* private mode */ }
+        }
+
+        useEffect(function () {
+            // restore the browser wallet silently, and a payment already sent for this cart
+            var paid = null;
+            try { paid = JSON.parse(sessionStorage.getItem(paidKey) || 'null'); } catch (e) { paid = null; }
+            if (paid && paid.tx && Date.now() - paid.at < 3600 * 1000) {
+                txHashRef.current = paid.tx;
+                networkKeyRef.current = paid.network; setNetworkKey(paid.network);
+                paymentTypeRef.current = paid.type; setPaymentType(paid.type);
+                if (paid.type === 'usdc') { usdcAmountRef.current = paid.amount; usdcSmallestUnitRef.current = paid.expected; }
+                else { ethAmountRef.current = paid.amount; weiAmountRef.current = paid.expected; }
+                setStatus('complete');
+                setError('Your payment was already sent. Click "Place order" to complete your order.');
+            }
+            var remembered = null;
+            try { remembered = localStorage.getItem('lccp_wallet'); } catch (e) { remembered = null; }
+            var eth = window.ethereum;
+            if (remembered !== 'injected' || !eth) return;
+            var provider = (eth.providers && eth.providers.length) ? (eth.providers.find(function (p) { return p.isMetaMask; }) || eth) : eth;
+            provider.request({ method: 'eth_accounts' }).then(function (accounts) {
+                if (!accounts || !accounts.length) return;
+                providerRef.current = provider;
+                setupListeners(provider);
+                setAccount(accounts[0]);
+                accountRef.current = accounts[0];
+                setIsConnected(true);
+                connectionTypeRef.current = 'metamask';
+                var stillPaid = null;
+                try { stillPaid = sessionStorage.getItem(paidKey); } catch (e) { stillPaid = null; }
+                if (!txHashRef.current && !stillPaid) {
+                    fetchConversion().then(function () { if (!txHashRef.current) setStatus('ready'); });
+                }
+            }).catch(function () { /* not connected */ });
+        }, []);
+
+        useEffect(function () {
+            // warn before leaving the page with a payment sent and no order yet
+            function warn(e) {
+                if (status === 'complete' && !orderPlacedRef.current) { e.preventDefault(); e.returnValue = ''; }
+            }
+            window.addEventListener('beforeunload', warn);
+            return function () { window.removeEventListener('beforeunload', warn); };
+        }, [status]);
 
         /* --- Handle connect button click (state machine) --- */
         var handleButtonClick = useCallback(function () {
@@ -668,6 +772,7 @@
 
                 var pType = paymentTypeRef.current;
                 var nKey = networkKeyRef.current;
+                orderPlacedRef.current = true; // submitting: no "leave page?" warning during the redirect
 
                 return {
                     type: emitResponse.responseTypes.SUCCESS,
@@ -689,6 +794,27 @@
             });
             return unsubscribe;
         }, [onPaymentSetup, emitResponse]);
+
+        /* --- 1.5.4: forget the sent payment only when the order really succeeded --- */
+        useEffect(function () {
+            var offOk = eventRegistration.onCheckoutSuccess ? eventRegistration.onCheckoutSuccess(function () {
+                try { sessionStorage.removeItem(paidKey); } catch (e) { /* private mode */ }
+                return true;
+            }) : null;
+            var offFail = eventRegistration.onCheckoutFail ? eventRegistration.onCheckoutFail(function (res) {
+                orderPlacedRef.current = false;
+                // the server refused THIS payment for good (failed, too low, wrong network...): forget it
+                // so the customer can pay again. On a network error it stays remembered for a retry.
+                var pr = res && res.processingResponse;
+                if (pr && pr.paymentStatus === 'failure') {
+                    try { sessionStorage.removeItem(paidKey); } catch (e) { /* private mode */ }
+                    txHashRef.current = '';
+                    setStatus(accountRef.current ? 'ready' : 'idle');
+                }
+                return true;
+            }) : null;
+            return function () { if (offOk) offOk(); if (offFail) offFail(); };
+        }, [eventRegistration]);
 
         /* --- Re-fetch conversion when cart total changes --- */
         useEffect(function () {

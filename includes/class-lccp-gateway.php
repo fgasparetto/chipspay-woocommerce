@@ -849,6 +849,24 @@ class LCCP_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Server-side check of the merchant wallet (1.5.4). Before, only the HTML pattern of the field
+     * checked it: a request bypassing the browser could save an invalid address, and then every
+     * payment would fail verification.
+     *
+     * @param string $key   Field key.
+     * @param string $value Posted value.
+     * @return string
+     */
+    public function validate_merchant_address_field($key, $value) {
+        $value = trim((string) $value);
+        if ($value !== '' && !preg_match('/^0x[a-fA-F0-9]{40}$/', $value)) {
+            WC_Admin_Settings::add_error(__('Invalid merchant wallet address: it must be 0x followed by 40 hexadecimal characters. The previous address was kept.', 'layer-crypto-checkout'));
+            return $this->get_option('merchant_address');
+        }
+        return $value;
+    }
+
+    /**
      * Parse payment logs from transaction receipt
      */
     private function parse_payment_logs($logs, $contract_address = '') {

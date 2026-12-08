@@ -5,7 +5,7 @@ Tags: woocommerce, cryptocurrency, ethereum, payments, web3
 Requires at least: 5.8
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.5.3
+Stable tag: 1.5.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -204,6 +204,14 @@ For technical support, feature requests, or bug reports, please email us at supp
 
 == Changelog ==
 
+= 1.5.4 =
+* Block checkout: the payment can no longer start while a required checkout field is missing (e.g. the province): before, the customer could pay and then be stopped with no order
+* Block checkout: the order is submitted automatically after the payment, with retries; if it cannot be submitted the customer is told to click "Place order"
+* Block checkout: a payment already sent survives a page reload, so the order can still be placed without paying again; the browser warns before leaving the page in that state
+* Block checkout: the browser wallet stays connected after a page reload
+* Block checkout: switching quickly between ETH and USDC always shows (and charges) the amount of the selected token
+* Settings: the merchant wallet address is also validated on the server
+
 = 1.5.3 =
 * Fixed: prices could not be shown when CoinGecko rate limited the store (HTTP 429) because the CryptoCompare fallback now requires an API key. New price sources: Coinbase, then Kraken, then CoinGecko; the last good price stays usable for 15 minutes
 * Fixed: stores in currencies other than EUR, USD, GBP, CHF, CAD, AUD and JPY were quoted with the EUR price (wrong amount)
@@ -260,6 +268,9 @@ For technical support, feature requests, or bug reports, please email us at supp
 * Test mode with testnet support
 
 == Upgrade Notice ==
+
+= 1.5.4 =
+More reliable block checkout: no payment without a complete order, payment kept across reloads, wallet stays connected.
 
 = 1.5.3 =
 Fixes missing or wrong crypto prices at checkout. Update recommended.
