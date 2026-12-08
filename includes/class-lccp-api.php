@@ -468,7 +468,7 @@ class LCCP_API {
             'base_sepolia' => 'https://sepolia.base.org',
             'optimism_sepolia' => 'https://sepolia.optimism.io',
             'arbitrum_sepolia' => 'https://sepolia-rollup.arbitrum.io/rpc',
-            'ethereum' => 'https://eth.llamarpc.com',
+            'ethereum' => 'https://ethereum-rpc.publicnode.com',
             'base' => 'https://mainnet.base.org',
             'optimism' => 'https://mainnet.optimism.io',
             'arbitrum' => 'https://arb1.arbitrum.io/rpc',
@@ -652,6 +652,12 @@ class LCCP_API {
      * Verify transaction on blockchain with full on-chain verification
      */
     public function verify_transaction($request) {
+        // SECURITY (1.5.2): legacy endpoint, not used by the checkout. It could mark any order as paid
+        // with weaker checks than the gateway: disabled. Verification happens in LCCP_Gateway::process_payment().
+        return rest_ensure_response(array(
+            'success' => false,
+            'error' => 'This endpoint is no longer available',
+        ));
         $tx_hash = $request->get_param('tx_hash');
         $order_id = $request->get_param('order_id');
 

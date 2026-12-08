@@ -3,7 +3,7 @@
  * Plugin Name: Layer Crypto Checkout - Crypto Payments for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/layer-crypto-checkout
  * Description: Accept ETH and USDC payments via MetaMask or WalletConnect on Ethereum, Base, Optimism, and Arbitrum. Non-custodial, low fees (1%), instant settlements.
- * Version: 1.5.1
+ * Version: 1.5.2
  * Author: Layer Crypto Checkout
  * Author URI: https://layercryptocheckout.com
  * License: GPL v2 or later
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Plugin constants
-define('LCCP_VERSION', '1.5.1');
+define('LCCP_VERSION', '1.5.2');
 define('LCCP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('LCCP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('LCCP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -88,7 +88,7 @@ function lccp_get_networks() {
             'chain_id' => '0xaa36a7', // 11155111
             'chain_id_dec' => 11155111,
             'contract' => $contracts['sepolia'],
-            'rpc_url' => 'https://rpc.sepolia.org',
+            'rpc_url' => 'https://ethereum-sepolia-rpc.publicnode.com',
             'explorer' => 'https://sepolia.etherscan.io',
             'symbol' => 'ETH',
             'is_testnet' => true,
@@ -137,7 +137,7 @@ function lccp_get_networks() {
             'chain_id' => '0x1', // 1
             'chain_id_dec' => 1,
             'contract' => $contracts['ethereum'],
-            'rpc_url' => 'https://eth.llamarpc.com',
+            'rpc_url' => 'https://ethereum-rpc.publicnode.com',
             'explorer' => 'https://etherscan.io',
             'symbol' => 'ETH',
             'is_testnet' => false,
@@ -709,7 +709,7 @@ function lccp_verify_payment() {
         'base_sepolia' => 'https://sepolia.base.org',
         'optimism_sepolia' => 'https://sepolia.optimism.io',
         'arbitrum_sepolia' => 'https://sepolia-rollup.arbitrum.io/rpc',
-        'ethereum' => 'https://eth.llamarpc.com',
+        'ethereum' => 'https://ethereum-rpc.publicnode.com',
         'base' => 'https://mainnet.base.org',
         'optimism' => 'https://mainnet.optimism.io',
         'arbitrum' => 'https://arb1.arbitrum.io/rpc',

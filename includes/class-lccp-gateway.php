@@ -549,8 +549,19 @@ class LCCP_Gateway extends WC_Payment_Gateway {
         }
 
         // Get network config
-        $network = lccp_get_network($network_key);
-        $contract_address = $network ? strtolower($network['contract']) : '';
+        // SECURITY (1.5.2): only networks of the store's current mode are accepted. Before, a live store
+        // accepted a testnet network chosen by the browser (payment with free testnet ETH).
+        $allowed_networks = lccp_get_available_networks(true);
+        if (!isset($allowed_networks[$network_key])) {
+            $this->log_security('NETWORK_NOT_ALLOWED', array(
+                'tx_hash' => $tx_hash,
+                'network' => $network_key,
+                'mode' => lccp_get_network_mode(),
+            ), $order_id);
+            return new WP_Error('network_not_allowed', __('This network is not accepted by the store', 'layer-crypto-checkout'));
+        }
+        $network = $allowed_networks[$network_key];
+        $contract_address = strtolower($network['contract']);
         $merchant_address = strtolower($this->merchant_address);
 
         if (empty($contract_address)) {
@@ -608,7 +619,7 @@ class LCCP_Gateway extends WC_Payment_Gateway {
         }
 
         // Parse event logs to verify payment
-        $payment_data = $this->parse_payment_logs($receipt['logs'] ?? array());
+        $payment_data = $this->parse_payment_logs($receipt['logs'] ?? array(), $contract_address);
 
         if (!$payment_data) {
             return new WP_Error('no_event', __('No valid payment event found in transaction', 'layer-crypto-checkout'));
@@ -629,13 +640,34 @@ class LCCP_Gateway extends WC_Payment_Gateway {
         }
 
         // ============================================================
-        // SECURITY CHECK 5: Amount Verification
-        // Accepts payment if >= 99% of expected amount (1% tolerance for rounding)
+        // SECURITY CHECK 5 (1.5.2): token payments must use the real USDC of the network
         // ============================================================
-        if ($expected_amount && function_exists('bcmul')) {
+        if ($payment_data['type'] === 'token') {
+            $usdc_address = strtolower($network['usdc_address'] ?? '');
+            if ($usdc_address === '' || strtolower($payment_data['token']) !== $usdc_address) {
+                $this->log_security('WRONG_TOKEN', array(
+                    'tx_hash' => $tx_hash,
+                    'expected_token' => $usdc_address,
+                    'actual_token' => $payment_data['token'],
+                    'network' => $network_key,
+                ), $order_id);
+                return new WP_Error('wrong_token', __('Payment made with an unsupported token', 'layer-crypto-checkout'));
+            }
+        }
+
+        // ============================================================
+        // SECURITY CHECK 6 (1.5.2): Amount Verification
+        // The expected amount is computed HERE from the order total (before 1.5.2 it came from the
+        // browser and the check was skipped when missing). Minimum = 97% of the order value at the
+        // current price: the customer pays the quote plus the price margin, so short price moves pass.
+        // ============================================================
+        $min_acceptable = $this->lccp_min_amount_for_order($order, $payment_data['type'] === 'token' ? 'usdc' : 'eth');
+        if (is_wp_error($min_acceptable)) {
+            return $min_acceptable;
+        }
+        {
             $received_amount = $payment_data['amount'];
-            // Calculate minimum acceptable (99% of expected)
-            $min_acceptable = bcmul($expected_amount, '0.99', 0);
+            $expected_amount = $min_acceptable;
 
             if (bccomp($received_amount, $min_acceptable) < 0) {
                 $this->log_security('UNDERPAYMENT', array(
@@ -709,40 +741,44 @@ class LCCP_Gateway extends WC_Payment_Gateway {
      * @return array Array of RPC URLs, empty if network not found
      */
     private function get_rpc_urls($network_key) {
+        // 1.5.2 (08/12/2026): eth.llamarpc.com and all *.blockpi.network public endpoints stopped working
+        // (Ethereum payments could not be verified at all). Each list tested on a recent transaction receipt.
         $rpc_urls = array(
             // Testnets
             'sepolia' => array(
                 'https://ethereum-sepolia-rpc.publicnode.com',
-                'https://rpc.sepolia.org',
+                'https://1rpc.io/sepolia',
             ),
             'base_sepolia' => array(
                 'https://sepolia.base.org',
-                'https://base-sepolia.blockpi.network/v1/rpc/public',
+                'https://base-sepolia-rpc.publicnode.com',
             ),
             'optimism_sepolia' => array(
                 'https://sepolia.optimism.io',
-                'https://optimism-sepolia.blockpi.network/v1/rpc/public',
+                'https://optimism-sepolia-rpc.publicnode.com',
             ),
             'arbitrum_sepolia' => array(
                 'https://sepolia-rollup.arbitrum.io/rpc',
-                'https://arbitrum-sepolia.blockpi.network/v1/rpc/public',
+                'https://arbitrum-sepolia-rpc.publicnode.com',
             ),
             // Mainnets
             'ethereum' => array(
-                'https://eth.llamarpc.com',
-                'https://ethereum.blockpi.network/v1/rpc/public',
+                'https://ethereum-rpc.publicnode.com',
+                'https://eth.drpc.org',
+                'https://1rpc.io/eth',
             ),
             'base' => array(
                 'https://mainnet.base.org',
-                'https://base.blockpi.network/v1/rpc/public',
+                'https://base-rpc.publicnode.com',
+                'https://1rpc.io/base',
             ),
             'optimism' => array(
                 'https://mainnet.optimism.io',
-                'https://optimism.blockpi.network/v1/rpc/public',
+                'https://1rpc.io/op',
             ),
             'arbitrum' => array(
                 'https://arb1.arbitrum.io/rpc',
-                'https://arbitrum.blockpi.network/v1/rpc/public',
+                'https://1rpc.io/arb',
             ),
         );
         return $rpc_urls[$network_key] ?? array();
@@ -779,15 +815,55 @@ class LCCP_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * Minimum on-chain amount (smallest unit, string) that pays this order (1.5.2).
+     *
+     * Uses the same price sources as the checkout quote (cached), without the price margin,
+     * and accepts 97% of it.
+     *
+     * @param WC_Order $order Order.
+     * @param string   $kind  'eth' or 'usdc'.
+     * @return string|WP_Error
+     */
+    private function lccp_min_amount_for_order($order, $kind) {
+        if (!function_exists('bcmul') || !class_exists('LCCP_API')) {
+            return new WP_Error('no_bcmath', __('Payment verification is not available on this server', 'layer-crypto-checkout'));
+        }
+        $total = (float) $order->get_total();
+        if ($total <= 0) {
+            return '0';
+        }
+        $api = new LCCP_API();
+        $request = new WP_REST_Request('GET', '/lccp/v1/convert');
+        $request->set_param('amount', $total);
+        $request->set_param('currency', strtolower($order->get_currency()));
+        $data = ($kind === 'usdc') ? $api->convert_to_usdc($request)->get_data() : $api->convert_to_eth($request)->get_data();
+        if (empty($data['success'])) {
+            return new WP_Error('price_unavailable', __('Price service unavailable, payment could not be verified yet. Please try again in a minute.', 'layer-crypto-checkout'));
+        }
+        if ($kind === 'usdc') {
+            $raw = (float) $data['usdc_amount_raw'];
+            return bcmul(number_format($raw * 0.97, 6, '.', ''), '1000000', 0);
+        }
+        $raw = (float) $data['eth_amount_raw'];
+        return bcmul(number_format($raw * 0.97, 18, '.', ''), '1000000000000000000', 0);
+    }
+
+    /**
      * Parse payment logs from transaction receipt
      */
-    private function parse_payment_logs($logs) {
+    private function parse_payment_logs($logs, $contract_address = '') {
         // Event topic hashes
         $eth_payment_topic = '0x4aa351061f13d3dff9e0f6cab4811de6a51a2f94e424b21ce31914f1e99c17bc';
         $token_payment_topic = '0x0a7e11d6b5194b35bf3d4e463e2cb08dd9681b79fe6d4a1ff9725977a7da38d7';
 
         foreach ($logs as $log) {
             if (empty($log['topics'])) {
+                continue;
+            }
+
+            // SECURITY (1.5.2): only events emitted by the payment contract itself. Before, a token
+            // contract called during the transaction could emit a forged payment event.
+            if ($contract_address === '' || strtolower($log['address'] ?? '') !== strtolower($contract_address)) {
                 continue;
             }
 

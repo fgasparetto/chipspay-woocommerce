@@ -5,7 +5,7 @@ Tags: woocommerce, cryptocurrency, ethereum, payments, web3
 Requires at least: 5.8
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.5.1
+Stable tag: 1.5.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -104,11 +104,23 @@ The plugin uses the following public RPC providers:
 - Terms: https://www.publicnode.com/terms
 - Privacy: https://www.publicnode.com/privacy
 
-**LlamaNodes** (Ethereum Mainnet)
-- URL: eth.llamarpc.com
-- Service: https://llamarpc.com
-- Terms: https://llamarpc.com/terms
-- Privacy: https://llamarpc.com/privacy
+**PublicNode** (Ethereum, Base and testnets, payment verification)
+- URLs: ethereum-rpc.publicnode.com, base-rpc.publicnode.com, base-sepolia-rpc.publicnode.com, optimism-sepolia-rpc.publicnode.com, arbitrum-sepolia-rpc.publicnode.com
+- Service: https://www.publicnode.com
+- Terms: https://www.publicnode.com/terms
+- Privacy: https://www.publicnode.com/privacy
+
+**dRPC** (Ethereum Mainnet, fallback for payment verification)
+- URL: eth.drpc.org
+- Service: https://drpc.org
+- Terms: https://drpc.org/terms-of-service
+- Privacy: https://drpc.org/privacy-policy
+
+**1RPC by Automata** (fallback for payment verification on all networks)
+- URLs: 1rpc.io/eth, 1rpc.io/base, 1rpc.io/op, 1rpc.io/arb, 1rpc.io/sepolia
+- Service: https://www.1rpc.io
+- Terms: https://www.1rpc.io/terms-of-service
+- Privacy: https://www.1rpc.io/privacy-policy
 
 **Base Network** (Coinbase L2)
 - URLs: mainnet.base.org, sepolia.base.org
@@ -184,6 +196,14 @@ For technical support, feature requests, or bug reports, please email us at supp
 
 == Changelog ==
 
+= 1.5.2 =
+* Security: the expected payment amount is now computed on the server from the order total (it was taken from the browser, and the check was skipped when missing)
+* Security: only the networks of the store's mode are accepted (a live store accepted testnet payments)
+* Security: USDC payments must use the official USDC contract of the network
+* Security: only payment events emitted by the payment contract are accepted
+* Security: disabled the unused legacy /lccp/v1/verify REST endpoint
+* Fixed: Ethereum Mainnet payments could not be verified (eth.llamarpc.com and BlockPI public endpoints are down); new RPC endpoints with fallbacks on every network
+
 = 1.5.1 =
 * On-chain order reference now includes the store domain, so each payment on the public blockchain can be matched to the store that generated it (the payment contract is unchanged)
 * Fixed "Multiple primary key defined" database error on every request
@@ -227,6 +247,9 @@ For technical support, feature requests, or bug reports, please email us at supp
 * Test mode with testnet support
 
 == Upgrade Notice ==
+
+= 1.5.2 =
+Important security update for payment verification, and fix for Ethereum Mainnet payments. Update as soon as possible.
 
 = 1.5.1 =
 Adds the store domain to the on-chain order reference and fixes two database and loading errors.
