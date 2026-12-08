@@ -552,6 +552,29 @@ class LCCP_API {
     }
 
     /**
+     * Order number from the on-chain order ID: since 1.5.1 the ID carries the store
+     * reference in the high bytes ("L2" marker + domain), the order number in the last 8 bytes.
+     */
+    private function decode_order_id($hex) {
+        $hex = strtolower(preg_replace('/^0x/', '', $hex));
+        if (strlen($hex) === 64 && substr($hex, 0, 4) === '4c32') {
+            return $this->hex_to_int(substr($hex, -16));
+        }
+        return $this->hex_to_int($hex);
+    }
+
+    /**
+     * Store domain from the on-chain order ID ('' for payments made before 1.5.1).
+     */
+    private function decode_site($hex) {
+        $hex = strtolower(preg_replace('/^0x/', '', $hex));
+        if (strlen($hex) !== 64 || substr($hex, 0, 4) !== '4c32') {
+            return '';
+        }
+        return rtrim((string) hex2bin(substr($hex, 4, 44)), "\0");
+    }
+
+    /**
      * Decode address from 32-byte padded hex
      */
     private function decode_address($hex) {
@@ -584,7 +607,8 @@ class LCCP_API {
             'type' => 'eth',
             'payer' => $this->decode_address($log['topics'][1]),
             'merchant' => $this->decode_address($log['topics'][2]),
-            'order_id' => $this->hex_to_int($chunks[0]),
+            'order_id' => $this->decode_order_id($chunks[0]),
+            'site' => $this->decode_site($chunks[0]),
             'amount' => $this->hex_to_int($chunks[1]),
             'merchant_amount' => $this->hex_to_int($chunks[2]),
             'platform_fee' => $this->hex_to_int($chunks[3]),
@@ -615,7 +639,8 @@ class LCCP_API {
             'payer' => $this->decode_address($log['topics'][1]),
             'merchant' => $this->decode_address($log['topics'][2]),
             'token' => $this->decode_address($log['topics'][3]),
-            'order_id' => $this->hex_to_int($chunks[0]),
+            'order_id' => $this->decode_order_id($chunks[0]),
+            'site' => $this->decode_site($chunks[0]),
             'amount' => $this->hex_to_int($chunks[1]),
             'merchant_amount' => $this->hex_to_int($chunks[2]),
             'platform_fee' => $this->hex_to_int($chunks[3]),

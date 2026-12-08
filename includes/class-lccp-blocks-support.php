@@ -138,6 +138,7 @@ final class LCCP_Blocks_Support extends AbstractPaymentMethodType {
             'networks'               => $networks_for_js,
             'defaultNetwork'         => $is_test_mode ? 'base_sepolia' : 'base',
             'merchantAddress'        => $this->gateway->get_option( 'merchant_address', '' ),
+            'siteTag'                => function_exists( 'lccp_site_tag' ) ? lccp_site_tag() : '',
             'currency'               => get_woocommerce_currency(),
             'cartTotal'              => $cart_total,
             'networkMode'            => $network_mode,

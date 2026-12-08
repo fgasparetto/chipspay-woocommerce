@@ -1125,6 +1125,19 @@
         },
 
         /**
+         * On-chain order ID (since 1.5.1): "L2" marker + store domain + order number (last 8 bytes),
+         * see lccp_site_tag() in layer-crypto-checkout.php. Without a valid tag: plain order number.
+         */
+        encodeOrderId: function(orderId) {
+            const tag = (typeof lccpData !== 'undefined' && lccpData.siteTag) ? String(lccpData.siteTag).toLowerCase() : '';
+            const hex = BigInt(orderId).toString(16);
+            if (/^4c32[0-9a-f]{44}$/.test(tag) && hex.length <= 16) {
+                return tag + hex.padStart(16, '0');
+            }
+            return hex.padStart(64, '0');
+        },
+
+        /**
          * Send token payment transaction
          */
         sendTokenTransaction: async function(orderId, tokenAddress, amount) {
@@ -1136,7 +1149,7 @@
             // keccak256("payWithToken(uint256,address,address,uint256)") = 0xd6bcaa76
             const functionSelector = '0xd6bcaa76';
 
-            const encodedOrderId = orderId.toString(16).padStart(64, '0');
+            const encodedOrderId = this.encodeOrderId(orderId);
             const encodedMerchant = merchantAddress.slice(2).toLowerCase().padStart(64, '0');
             const encodedToken = tokenAddress.slice(2).toLowerCase().padStart(64, '0');
             const encodedAmount = BigInt(amount).toString(16).padStart(64, '0');
@@ -1181,7 +1194,7 @@
 
             // pay(uint256,address) function selector: 0x31cbf5e3
             const functionSelector = '0x31cbf5e3';
-            const encodedOrderId = orderId.toString(16).padStart(64, '0');
+            const encodedOrderId = this.encodeOrderId(orderId);
             const encodedMerchant = merchantAddress.slice(2).toLowerCase().padStart(64, '0');
 
             const transactionParameters = {

@@ -5,7 +5,7 @@ Tags: woocommerce, cryptocurrency, ethereum, payments, web3
 Requires at least: 5.8
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.5.0
+Stable tag: 1.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,6 +58,10 @@ Layer Crypto Checkout enables WooCommerce stores to accept cryptocurrency paymen
 = Platform Fee =
 
 A 1% platform fee is applied to each transaction to support ongoing development and maintenance.
+
+== On-chain Data ==
+
+Every payment is a public blockchain transaction. Since version 1.5.1 the order reference sent to the payment contract contains your store domain (for example "mystore.com") together with the order number, so payments can be matched to the store that generated them. No personal data of your customers is included. Like your merchant wallet address, this information is publicly visible on the blockchain.
 
 == External Services ==
 
@@ -180,6 +184,11 @@ For technical support, feature requests, or bug reports, please email us at supp
 
 == Changelog ==
 
+= 1.5.1 =
+* On-chain order reference now includes the store domain, so each payment on the public blockchain can be matched to the store that generated it (the payment contract is unchanged)
+* Fixed "Multiple primary key defined" database error on every request
+* Fixed fatal error when WooCommerce is not loaded
+
 = 1.5.0 =
 * Fixed network mismatch during checkout - wallet chain is now verified before and after transaction
 * Improved checkout form validation - hidden shipping fields no longer block payment
@@ -218,6 +227,9 @@ For technical support, feature requests, or bug reports, please email us at supp
 * Test mode with testnet support
 
 == Upgrade Notice ==
+
+= 1.5.1 =
+Adds the store domain to the on-chain order reference and fixes two database and loading errors.
 
 = 1.5.0 =
 Fixes network mismatch issue during checkout and improves payment verification reliability.

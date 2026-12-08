@@ -3,7 +3,7 @@
  * Plugin Name: Layer Crypto Checkout - Crypto Payments for WooCommerce
  * Plugin URI: https://wordpress.org/plugins/layer-crypto-checkout
  * Description: Accept ETH and USDC payments via MetaMask or WalletConnect on Ethereum, Base, Optimism, and Arbitrum. Non-custodial, low fees (1%), instant settlements.
- * Version: 1.5.0
+ * Version: 1.5.1
  * Author: Layer Crypto Checkout
  * Author URI: https://layercryptocheckout.com
  * License: GPL v2 or later
@@ -21,7 +21,7 @@ if (!defined('ABSPATH')) {
 }
 
 // Plugin constants
-define('LCCP_VERSION', '1.6.0');
+define('LCCP_VERSION', '1.5.1');
 define('LCCP_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('LCCP_PLUGIN_URL', plugin_dir_url(__FILE__));
 define('LCCP_PLUGIN_BASENAME', plugin_basename(__FILE__));
@@ -303,6 +303,25 @@ function lccp_plugin_links($links) {
 add_filter('plugin_action_links_' . LCCP_PLUGIN_BASENAME, 'lccp_plugin_links');
 
 /**
+ * Store reference included in the on-chain order ID (since 1.5.1).
+ *
+ * The uint256 order ID sent to the payment contract is built as:
+ *   bytes 0-1   "L2" marker (0x4c32)
+ *   bytes 2-23  store domain (ASCII, without "www.", max 22 chars, zero padded)
+ *   bytes 24-31 order number (WooCommerce order ID or checkout timestamp)
+ * so a payment can be matched to the store that generated it. The contract is unchanged.
+ *
+ * @return string 48 hex chars (no 0x)
+ */
+function lccp_site_tag() {
+    $host = strtolower((string) wp_parse_url(home_url(), PHP_URL_HOST));
+    $host = preg_replace('/^www\./', '', $host);
+    $host = preg_replace('/[^a-z0-9.\-]/', '', $host);
+    $hex  = '4c32' . bin2hex(substr($host, 0, 22));
+    return str_pad($hex, 48, '0', STR_PAD_RIGHT);
+}
+
+/**
  * Enqueue scripts for checkout
  */
 function lccp_enqueue_scripts() {
@@ -376,6 +395,7 @@ function lccp_enqueue_scripts() {
         'networks' => $networks_for_js,
         'defaultNetwork' => $is_test_mode ? 'base_sepolia' : 'base',
         'merchantAddress' => $gateway->get_option('merchant_address', ''),
+        'siteTag' => lccp_site_tag(),
         'currency' => get_woocommerce_currency(),
         'cartTotal' => $cart_total,
         'contractABI' => lccp_get_contract_abi(),

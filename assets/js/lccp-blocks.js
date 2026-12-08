@@ -132,6 +132,16 @@
         return await provider.request({ method: 'eth_sendTransaction', params: [txParams] });
     }
 
+    /* --- On-chain order ID (since 1.5.1): "L2" marker + store domain + order number --- */
+    function encodeOrderId(orderId) {
+        var tag = data.siteTag ? String(data.siteTag).toLowerCase() : '';
+        var hex = BigInt(orderId).toString(16);
+        if (/^4c32[0-9a-f]{44}$/.test(tag) && hex.length <= 16) {
+            return tag + hex.padStart(16, '0');
+        }
+        return hex.padStart(64, '0');
+    }
+
     /* --- Send ETH transaction --- */
     async function sendEthTransaction(provider, account, network, weiAmount) {
         var merchantAddress = data.merchantAddress;
@@ -140,7 +150,7 @@
         }
         var orderId = Date.now();
         var selector = '0x31cbf5e3';
-        var encodedOrderId = orderId.toString(16).padStart(64, '0');
+        var encodedOrderId = encodeOrderId(orderId);
         var encodedMerchant = merchantAddress.slice(2).toLowerCase().padStart(64, '0');
         var txParams = {
             to: network.contract,
@@ -164,7 +174,7 @@
         var merchantAddress = data.merchantAddress;
         var orderId = Date.now();
         var selector = '0xd6bcaa76';
-        var encodedOrderId = orderId.toString(16).padStart(64, '0');
+        var encodedOrderId = encodeOrderId(orderId);
         var encodedMerchant = merchantAddress.slice(2).toLowerCase().padStart(64, '0');
         var encodedToken = tokenAddress.slice(2).toLowerCase().padStart(64, '0');
         var encodedAmount = BigInt(amount).toString(16).padStart(64, '0');
